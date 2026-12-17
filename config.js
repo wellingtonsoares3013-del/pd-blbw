@@ -10,8 +10,8 @@
      Em branco = sem nuvem (PDs e listas por arquivo, como na 0.6). */
 'use strict';
 const CONFIG_LOGIN = Object.freeze({
-  google_client_id: '192378484866-sl94fa7r7nm7q9t83o0jv28g7i7mb69m.apps.googleusercontent.com',
+  google_client_id: 'COLE-AQUI-O-ID-NOVO.apps.googleusercontent.com',
   dominio: '',
   contato_admin: 'Wellington Soares Santos Filho – Planejamento e Custos',
-  nuvem_url: '',   // BLBW: cole aqui o endereço /exec do Apps Script NOVO da BLBW (NUNCA o do consórcio)
+  nuvem_url: 'COLE-AQUI-O-EXEC-DA-BLBW',
 });
