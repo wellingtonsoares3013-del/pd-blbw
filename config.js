@@ -13,5 +13,5 @@ const CONFIG_LOGIN = Object.freeze({
   google_client_id: '634120190264-adpdvavl7qstcu4oen29q8at8f09enhg.apps.googleusercontent.com',
   dominio: '',
   contato_admin: 'Wellington Soares Santos Filho – Planejamento e Custos',
-  nuvem_url: '',   // BLBW: cole aqui o endereço /exec do Apps Script NOVO da BLBW (NUNCA o do consórcio)
+  nuvem_url: 'https://script.google.com/macros/s/AKfycbzXJ9OceDbpY08nJpEqXchvIk37x4CFKxAAJDIqWwfNwDhO0XbBb25M-8T3GuzO_HNj/exec',   // BLBW: cole aqui o endereço /exec do Apps Script NOVO da BLBW (NUNCA o do consórcio)
 });
