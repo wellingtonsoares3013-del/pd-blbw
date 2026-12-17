@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<!-- Segurança: o app só carrega arquivos dele mesmo. A única exceção é o login com Google (v0.6.0):
+     o botão "Entrar com Google" (accounts.google.com/gsi) e as chaves públicas que conferem a assinatura
+     do login (www.googleapis.com/oauth2/v3/certs). Nenhum dado da obra sai por aí.
+     v0.7.0: a nuvem da obra (script.google.com, Apps Script na conta da obra, pasta privada no Drive). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com/oauth2/v3/certs https://script.google.com https://script.googleusercontent.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#9a4d00">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>PD BLBW Terceirizados</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icone-192.png">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header class="topo">
+  <button id="btVoltar" class="topo-bt" aria-label="Voltar" hidden>‹</button>
+  <div class="topo-tit">
+    <div id="titulo">PD BLBW Terceirizados</div>
+    <div id="subtitulo" class="topo-sub"></div>
+  </div>
+  <button id="btMenu" class="topo-bt" aria-label="Configurações">⚙</button>
+</header>
+
+<main id="tela"></main>
+
+<nav id="rodape" class="rodape" hidden></nav>
+
+<div id="aviso" class="aviso" role="status" hidden></div>
+<input type="file" id="arqListas" accept=".json,application/json" hidden>
+<input type="file" id="arqConf" accept=".json,application/json" multiple hidden>
+<!-- fotos do RDO: câmera (capture) e galeria (várias de uma vez) -->
+<input type="file" id="arqFotoCam" accept="image/*" capture="environment" hidden>
+<input type="file" id="arqFotoGal" accept="image/*" multiple hidden>
+
+<datalist id="dlFrentes"></datalist>
+<script src="qrcode.js"></script>
+<script src="impressao.js"></script>
+<script src="rdo.js"></script>
+<script src="config.js"></script>
+<script src="nuvem.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
