@@ -4,11 +4,11 @@
    Tudo fica no aparelho (IndexedDB). Nada é enviado pela internet nesta versão. */
 'use strict';
 
-const VERSAO = '1.0.0';
+const VERSAO = '1.0.2';
 const HORARIO_PADRAO = { inicio: '07:00', almoco_inicio: '12:00', almoco_fim: '13:00', termino: '17:00' };
 const HORAS_CHUVA = Array.from({ length: 24 }, (_, i) => (6 + i) % 24);
 const LIMITE_PALAVRAS = 5000, LIMITE_CARACTERES = 32000;
-const OBS_EMPRESTADO = 'EMPRESTADO';
+const OBS_HE = 'HE';   // 1.0.1: hora extra (antes era EMPRESTADO); vai na OBSERVAÇÕES do efetivo
 const MAX_FOTOS_PD = 20, LADO_FOTO = 1280, QUALIDADE_FOTO = 0.72;   // fotos do RDO: reduzidas, sem GPS
 const STATUS_OK = new Set(['', 'PRESENTE', 'P', 'TRABALHANDO', 'OK']);
 
@@ -19,6 +19,11 @@ const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpp
 const hojeISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const br = iso => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '';
 const min = h => { if (!h) return null; const [a, b] = h.split(':').map(Number); return a * 60 + b; };
+/* turno da noite: término menor que o início = termina no dia seguinte (ex.: 19:00 às 05:00) */
+const fimTurno = (i, t) => { const a = min(i), b = min(t); return (a == null || b == null) ? null : (b < a ? b + 1440 : b); };
+const viraDia = (i, t) => min(i) != null && min(t) != null && min(t) < min(i);
+const noTurno = (i, t, h) => { const a = min(i), b = fimTurno(i, t); let x = min(h);
+  if (a == null || b == null || x == null) return true; if (b >= 1440 && x < a) x += 1440; return a <= x && x <= b; };
 const chave = (data, enc) => data + '|' + norm(enc);
 const clone = o => JSON.parse(JSON.stringify(o));
 const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -662,6 +667,8 @@ function passoCabecalho(el) {
         <div><label class="campo">Almoço – início</label><input type="time" data-c="almoco_inicio" value="${f.almoco_inicio}"></div>
         <div><label class="campo">Almoço – término</label><input type="time" data-c="almoco_fim" value="${f.almoco_fim}"></div>
       </div>
+      ${viraDia(f.inicio, f.termino) ? `<p class="mini"><b>Turno da noite:</b> termina no dia seguinte às ${esc(f.termino)}.</p>` : ''}
+      <button class="bt peq" data-acao="semalm" type="button">${f.almoco_inicio || f.almoco_fim ? 'Sem almoço (turno acaba antes do almoço)' : 'Pôr o almoço de novo'}</button>
     </div>`).join('') +
     `<button class="bt grande" id="btMaisFrente">+ frente</button>`;
   el.querySelectorAll('.card[data-n]').forEach(card => {
@@ -674,7 +681,13 @@ function passoCabecalho(el) {
         if (p.frentes.some(x => x !== f && norm(x.frente) === norm(v))) { aviso('Esta frente já está na PD.'); inp.value = f.frente; return; }
       }
       f[inp.dataset.c] = v; mudou();
+      if (inp.dataset.c === 'inicio' || inp.dataset.c === 'termino') desenhar();
     });
+    card.querySelector('[data-acao=semalm]').onclick = () => {
+      if (f.almoco_inicio || f.almoco_fim) { f.almoco_inicio = ''; f.almoco_fim = ''; }
+      else { const H = horarioPadrao(p.encarregado); f.almoco_inicio = H.almoco_inicio || HORARIO_PADRAO.almoco_inicio; f.almoco_fim = H.almoco_fim || HORARIO_PADRAO.almoco_fim; }
+      mudou(); desenhar();
+    };
     const rem = card.querySelector('[data-acao=rem]');
     if (rem) rem.onclick = () => {
       const n = p.equipe.filter(x => x.frente_n === f.n).length;
@@ -748,7 +761,7 @@ function passoEfetivo(el) {
         ${of.length ? ` <span class="tag azul">também em ${of.join(', ')}</span>` : ''}
         ${op.length ? ` <span class="tag">na PD de ${esc(op.join(', '))}</span>` : ''}
         ${m?.pendente_cadastro ? ' <span class="tag">PENDENTE DE CADASTRO</span>' : ''}</small></div>
-      ${m ? `<button class="tog emp ${norm(m.obs) === OBS_EMPRESTADO ? 'on' : ''}" data-acao="emp" type="button">EMP</button>` : ''}
+      ${m ? `<button class="tog emp ${norm(m.obs) === OBS_HE ? 'on' : ''}" data-acao="emp" type="button" title="Hora extra">HE</button>` : ''}
     </div>`;
   };
   const tot = n => p.equipe.filter(q => q.frente_n === n).length;
@@ -767,7 +780,7 @@ function passoEfetivo(el) {
     <div class="card">
       <h3>+ pessoa (admitidos sem demissão)</h3>
       <input type="search" id="inBusca" placeholder="Digite 3 letras do nome..." value="${esc(E.buscaPessoa)}" autocomplete="off">
-      <label class="mini"><input type="checkbox" id="ckEmp" checked> marcar como EMPRESTADO</label>
+      <label class="mini"><input type="checkbox" id="ckEmp"> marcar com HE (hora extra)</label>
       <ul class="busca-res" id="resBusca"></ul>
     </div>`;
   el.querySelectorAll('.abas-fr button').forEach(b => b.onclick = () => { E.frenteSel = +b.dataset.n; E.buscaPessoa = ''; desenhar(); });
@@ -778,7 +791,7 @@ function passoEfetivo(el) {
     ck.onclick = ev => { ev.preventDefault(); alterna(); };
     row.querySelector('.nm').onclick = alterna;
     const emp = row.querySelector('[data-acao=emp]');
-    if (emp) emp.onclick = () => { const m = marcadoAqui(x.nome); m.obs = norm(m.obs) === OBS_EMPRESTADO ? '' : OBS_EMPRESTADO; mudou(); desenhar(); };
+    if (emp) emp.onclick = () => { const m = marcadoAqui(x.nome); m.obs = norm(m.obs) === OBS_HE ? '' : OBS_HE; mudou(); desenhar(); };
   });
   const bt = $('#btTodos');
   if (bt) bt.onclick = () => {
@@ -838,12 +851,12 @@ function mostrarBusca(f) {
     const x = achados[+li.dataset.i];
     if (E.pd.equipe.some(q => norm(q.nome) === norm(x.nome) && q.frente_n === f.n)) { aviso('Já está marcado nesta frente'); return; }
     const emp = $('#ckEmp').checked; E.buscaPessoa = '';
-    if (marcar(x, f, emp ? OBS_EMPRESTADO : '')) aviso(`${x.nome} incluído na F${f.n}`);
+    if (marcar(x, f, emp ? OBS_HE : '')) aviso(`${x.nome} incluído na F${f.n}`);
   });
   ul.querySelector('li[data-novo]').onclick = () => {
     if (!confirm('Esta pessoa não está na Base como admitida sem demissão. Na planilha ela daria “NÃO LOCALIZADO” até ser cadastrada. Incluir mesmo assim?')) return;
     const nome = E.buscaPessoa.trim().toUpperCase(); const emp = $('#ckEmp').checked; E.buscaPessoa = '';
-    marcar({ nome, funcao: '' }, f, emp ? OBS_EMPRESTADO : '');
+    marcar({ nome, funcao: '' }, f, emp ? OBS_HE : '');
   };
 }
 
@@ -1060,7 +1073,7 @@ $('#arqFotoGal').onchange = e => { const f = [...e.target.files]; e.target.value
    Paralisação: JUSTIFICATIVA (texto) + CLASSIFICAÇÃO + início/término.
    Hora extra: JUSTIFICATIVA HORA EXTRA (texto livre; a planilha calcula a CAUSA pelas palavras) + início/término. */
 const somaHora = (h, m) => { const t = (min(h) ?? 0) + m; return `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
-const duracao = (i, t) => { const d = min(t) - min(i); return i && t && d > 0 ? (d / 60).toFixed(2).replace('.', ',').replace(/,00$/, '') + ' h' : ''; };
+const duracao = (i, t) => { const d = fimTurno(i, t) - min(i); return i && t && d > 0 ? (d / 60).toFixed(2).replace('.', ',').replace(/,00$/, '') + ' h' : ''; };
 function blocoOcorrencias(p, f) {
   const par = p.paralisacoes.find(x => x.frente_n === f.n), he = p.horas_extras.find(x => x.frente_n === f.n);
   const causas = E.listas?.causas_he?.length ? E.listas.causas_he : ['Conclusão de serviço', 'Concretagem', 'Organização e limpeza', 'Logística', 'Antecipação de serviço'];
@@ -1126,11 +1139,12 @@ function conferir(p) {
     if (!f.frente) al.push([B, `${r}: escolha a frente de serviço`]);
     else if (fl.size && !fl.has(norm(f.frente))) al.push([A, `${r}: “${f.frente}” não está na lista de frentes da PD`]);
     if (!f.inicio || !f.termino) al.push([B, `${r}: falta hora de início ou término`]);
-    else if (min(f.termino) <= min(f.inicio)) al.push([B, `${r}: término (${f.termino}) antes do início (${f.inicio})`]);
+    else if (min(f.termino) === min(f.inicio)) al.push([B, `${r}: início e término iguais (${f.inicio})`]);
+    else if (viraDia(f.inicio, f.termino)) al.push([A, `${r}: turno da noite – começa ${f.inicio} e termina no dia seguinte às ${f.termino}`]);
     if (f.almoco_inicio && f.almoco_fim) {
-      if (min(f.almoco_fim) <= min(f.almoco_inicio)) al.push([B, `${r}: almoço termina antes de começar`]);
-      else if (f.inicio && f.termino && (min(f.almoco_inicio) < min(f.inicio) || min(f.almoco_fim) > min(f.termino))) al.push([A, `${r}: almoço fora do expediente`]);
-    }
+      if (min(f.almoco_fim) === min(f.almoco_inicio)) al.push([B, `${r}: almoço com início e término iguais (ou toque em “Sem almoço”)`]);
+      else if (f.inicio && f.termino && (!noTurno(f.inicio, f.termino, f.almoco_inicio) || !noTurno(f.inicio, f.termino, f.almoco_fim))) al.push([A, `${r}: almoço fora do expediente (se o turno acaba antes do almoço, toque em “Sem almoço”)`]);
+    } else if (f.almoco_inicio || f.almoco_fim) al.push([A, `${r}: preencha início e término do almoço, ou toque em “Sem almoço”`]);
     if (!f.atividade?.trim()) al.push([A, `${r}: sem atividade`]);
     if (!p.equipe.some(x => x.frente_n === f.n)) al.push([A, `${r}: ninguém marcado`]);
   });
@@ -1157,14 +1171,14 @@ function conferir(p) {
   }
   const periodo = (o, r, f) => {
     if (!o.inicio || !o.termino) al.push([B, `${r}: falta hora de início ou término`]);
-    else if (min(o.termino) <= min(o.inicio)) al.push([B, `${r}: término (${o.termino}) antes do início (${o.inicio})`]);
+    else if (min(o.termino) === min(o.inicio)) al.push([B, `${r}: início e término iguais (${o.inicio})`]);   // término menor = passa da meia-noite
     return f;
   };
   p.paralisacoes.forEach(x => { const r = `Paralisação F${x.frente_n}`; const f = p.frentes.find(y => y.n === x.frente_n);
     if (!x.motivo?.trim()) al.push([B, `${r}: escreva o motivo`]);
     if (!x.classificacao) al.push([A, `${r}: sem classificação`]);
     periodo(x, r);
-    if (f && x.inicio && x.termino && (min(x.inicio) < min(f.inicio) || min(x.termino) > min(f.termino))) al.push([A, `${r}: fora do horário da frente (${f.inicio}–${f.termino})`]); });
+    if (f && x.inicio && x.termino && (!noTurno(f.inicio, f.termino, x.inicio) || !noTurno(f.inicio, f.termino, x.termino))) al.push([A, `${r}: fora do horário da frente (${f.inicio}–${f.termino})`]); });
   p.horas_extras.forEach(x => { const r = `Hora extra F${x.frente_n}`;
     if (!x.justificativa?.trim()) al.push([B, `${r}: escreva a causa (texto livre)`]);
     periodo(x, r); });
@@ -1174,7 +1188,7 @@ function conferir(p) {
 function passoConferencia(el) {
   const p = E.pd;
   const al = conferir(p);
-  const horas = f => { const t = min(f.termino) - min(f.inicio) - Math.max(0, (min(f.almoco_fim) || 0) - (min(f.almoco_inicio) || 0)); return (isNaN(t) || t < 0) ? '-' : (t / 60).toFixed(1).replace('.', ',') + ' h'; };
+  const horas = f => { const t = fimTurno(f.inicio, f.termino) - min(f.inicio) - (f.almoco_inicio && f.almoco_fim ? fimTurno(f.almoco_inicio, f.almoco_fim) - min(f.almoco_inicio) : 0); return (isNaN(t) || t < 0) ? '-' : (t / 60).toFixed(1).replace('.', ',') + ' h'; };
   const pessoas = new Set(p.equipe.map(x => norm(x.nome))).size;
   el.innerHTML = `
     <div class="card"><h3>${esc(p.encarregado)} – ${br(p.data)}</h3>
@@ -1182,7 +1196,7 @@ function passoConferencia(el) {
       <table class="tab"><tr><th>Frente</th><th>Horário</th><th>Horas</th><th style="text-align:right">Pessoas</th></tr>
       ${p.frentes.map(f => `<tr><td>F${f.n} ${esc(f.frente)}</td><td>${f.inicio}–${f.termino}<br><span class="mini">almoço ${f.almoco_inicio}–${f.almoco_fim}</span></td><td>${horas(f)}</td><td class="n">${p.equipe.filter(x => x.frente_n === f.n).length}</td></tr>`).join('')}
       <tr><td colspan="3"><b>Pessoas diferentes</b></td><td class="n">${pessoas}</td></tr>
-      <tr><td colspan="3">Emprestados</td><td class="n">${p.equipe.filter(x => norm(x.obs) === OBS_EMPRESTADO).length}</td></tr>
+      <tr><td colspan="3">Com HE (hora extra)</td><td class="n">${p.equipe.filter(x => norm(x.obs) === OBS_HE).length}</td></tr>
       <tr><td colspan="3">Desmarcados da pré-lista</td><td class="n">${p.desmarcados.length}</td></tr>
       <tr><td colspan="3">Chuva</td><td class="n">${p.chuva.length ? p.chuva.length + ' h' : (p.sem_chuva ? 'sem chuva' : '—')}</td></tr>
       ${p.paralisacoes.map(x => `<tr><td colspan="3">Paralisação F${x.frente_n}: ${esc(x.motivo || '—')}<br><span class="mini">${esc(x.classificacao || 'sem classificação')} · ${x.inicio || '?'}–${x.termino || '?'}</span></td><td class="n">${duracao(x.inicio, x.termino) || '—'}</td></tr>`).join('')}
