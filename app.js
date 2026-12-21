@@ -4,7 +4,7 @@
    Tudo fica no aparelho (IndexedDB). Nada é enviado pela internet nesta versão. */
 'use strict';
 
-const VERSAO = '1.0.2';
+const VERSAO = '1.0.3';
 const HORARIO_PADRAO = { inicio: '07:00', almoco_inicio: '12:00', almoco_fim: '13:00', termino: '17:00' };
 const HORAS_CHUVA = Array.from({ length: 24 }, (_, i) => (6 + i) % 24);
 const LIMITE_PALAVRAS = 5000, LIMITE_CARACTERES = 32000;
@@ -658,7 +658,8 @@ function passoCabecalho(el) {
     p.frentes.map(f => `
     <div class="card" data-n="${f.n}">
       <div class="linha"><h3>Frente ${f.n}</h3>${p.frentes.length > 1 ? `<button class="bt peq" data-acao="rem" style="flex:0">Remover</button>` : ''}</div>
-      <input type="text" list="dlFrentes" data-c="frente" value="${esc(f.frente)}" placeholder="Escolha a frente de serviço">
+      <input type="text" data-c="frente" value="${esc(f.frente)}" placeholder="Toque e escolha a frente de serviço" autocomplete="off">
+      <ul class="busca-res lista-fr" hidden></ul>
       <div class="linha">
         <div><label class="campo">Início</label><input type="time" data-c="inicio" value="${f.inicio}"></div>
         <div><label class="campo">Término</label><input type="time" data-c="termino" value="${f.termino}"></div>
@@ -668,7 +669,7 @@ function passoCabecalho(el) {
         <div><label class="campo">Almoço – término</label><input type="time" data-c="almoco_fim" value="${f.almoco_fim}"></div>
       </div>
       ${viraDia(f.inicio, f.termino) ? `<p class="mini"><b>Turno da noite:</b> termina no dia seguinte às ${esc(f.termino)}.</p>` : ''}
-      <button class="bt peq" data-acao="semalm" type="button">${f.almoco_inicio || f.almoco_fim ? 'Sem almoço (turno acaba antes do almoço)' : 'Pôr o almoço de novo'}</button>
+      <button class="bt peq" data-acao="semalm" type="button" style="margin-top:10px">${f.almoco_inicio || f.almoco_fim ? 'Sem almoço (turno acaba antes do almoço)' : 'Pôr o almoço de novo'}</button>
     </div>`).join('') +
     `<button class="bt grande" id="btMaisFrente">+ frente</button>`;
   el.querySelectorAll('.card[data-n]').forEach(card => {
@@ -688,6 +689,21 @@ function passoCabecalho(el) {
       else { const H = horarioPadrao(p.encarregado); f.almoco_inicio = H.almoco_inicio || HORARIO_PADRAO.almoco_inicio; f.almoco_fim = H.almoco_fim || HORARIO_PADRAO.almoco_fim; }
       mudou(); desenhar();
     };
+    const inpFr = card.querySelector('input[data-c=frente]'), ulFr = card.querySelector('.lista-fr');
+    const mostraFr = () => {
+      const todas = E.listas?.frentes || [];
+      const partes = norm(inpFr.value).split(' ').filter(Boolean);
+      const achou = todas.filter(x => partes.every(t => norm(x.nome).includes(t)));
+      const lista = achou.length || !partes.length ? achou : todas;   // nada bateu: mostra todas
+      ulFr.innerHTML = !todas.length ? '<li class="mini">Nenhuma frente na lista do app: volte ao início e toque em “Atualizar listas”.</li>'
+        : lista.map((x, i) => `<li data-i="${i}"><b>${esc(x.nome)}</b>${x.macro ? `<br><small>${esc(x.macro)}</small>` : ''}</li>`).join('');
+      ulFr.hidden = false;
+      ulFr.querySelectorAll('li[data-i]').forEach(li => li.onpointerdown = ev => {
+        ev.preventDefault(); inpFr.value = lista[+li.dataset.i].nome; ulFr.hidden = true; inpFr.blur(); inpFr.onchange();
+      });
+    };
+    inpFr.onfocus = mostraFr; inpFr.oninput = mostraFr; inpFr.onclick = mostraFr;
+    inpFr.onblur = () => setTimeout(() => { ulFr.hidden = true; }, 200);
     const rem = card.querySelector('[data-acao=rem]');
     if (rem) rem.onclick = () => {
       const n = p.equipe.filter(x => x.frente_n === f.n).length;

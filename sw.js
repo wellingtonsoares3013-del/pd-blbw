@@ -1,7 +1,7 @@
 /* Guarda o app no aparelho para abrir sem internet. Mudou a versão -> troca o cache.
    config.js (ID do Google) e index.html: busca primeiro na internet e, sem internet, usa a cópia guardada.
    Assim, mudar o config.js no GitHub vale na próxima abertura com internet, sem precisar de versão nova. */
-const CACHE = 'pdblbw-v1.0.2';
+const CACHE = 'pdblbw-v1.0.3';
 const ARQUIVOS = ['./', 'index.html', 'estilo.css', 'config.js', 'nuvem.js', 'app.js', 'impressao.js', 'rdo.js', 'qrcode.js', 'manifest.json', 'icone.svg', 'icone-192.png', 'icone-512.png'];
 const REDE_PRIMEIRO = /\/(config\.js|index\.html)?$/;
 self.addEventListener('install', e => {
