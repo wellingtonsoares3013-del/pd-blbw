@@ -4,7 +4,7 @@
    Tudo fica no aparelho (IndexedDB). Nada é enviado pela internet nesta versão. */
 'use strict';
 
-const VERSAO = '1.0.4';
+const VERSAO = '1.0.5';
 const HORARIO_PADRAO = { inicio: '07:00', almoco_inicio: '12:00', almoco_fim: '13:00', termino: '17:00' };
 const HORAS_CHUVA = Array.from({ length: 24 }, (_, i) => (6 + i) % 24);
 const LIMITE_PALAVRAS = 5000, LIMITE_CARACTERES = 32000;
@@ -107,7 +107,8 @@ const refPD = p => ({ pd_numero: p.numero, pd_versao: p.versao, codigo: p.codigo
 const E = {
   listas: null, usuario: null, aparelho: '', data: hojeISO(), pds: [],
   pd: null, passo: 0, filtroEnc: '', buscaPessoa: '', frenteSel: 1, tela: 'inicio',
-  cad: new Map(), google: null, pedido: null, conf: new Map(), confPD: '', confDiaAp: '', confNuvem: new Set(), confDias: null, confBusca: '',
+  cad: new Map(), google: null, pedido: null, conf: new Map(), confPD: '', confDiaAp: '', confErro: '',
+  modoAdmin: (() => { try { return localStorage.getItem('pdblbw_modo_admin') || ''; } catch (e) { return ''; } })(), confNuvem: new Set(), confDias: null, confBusca: '',
   confDec: new Map(),   // ADMIN: decisão (APROVADA/DEVOLVIDA) de cada PD do dia, vinda da nuvem
   decisoes: [],         // apontador: decisões das PDs que ele lançou (guardadas no aparelho)
 };
@@ -463,13 +464,21 @@ function seloPDbase(p) {
   return p.versao ? '<span class="selo erro">alterada – salvar</span>' : '<span class="selo rasc">rascunho</span>';
 }
 
+function modoAdmin(m) { E.modoAdmin = m; try { localStorage.setItem('pdblbw_modo_admin', m); } catch (e) { /* sem localStorage */ } }
+const daNuvemDe = (data, n) => (ehAdmin() ? E.conf.get(chave(data, n)) : null);
+/* 1.0.5: ADMIN – PD do dia que já está na nuvem (de um apontador ou dele) e não tem cópia mais nova neste aparelho */
+function soNaNuvem(data, n) { const c = daNuvemDe(data, n), l = pdDe(data, n);
+  return c && !(l && (l.versao || 0) >= (c.versao || 0)) ? c : null; }
+
 function telaInicio() {
-  if (ehAdmin()) return telaConferencia();
+  if (ehAdmin() && E.modoAdmin !== 'lancar') return telaConferencia();
+  if (ehAdmin() && Nuvem.ligada() && !E.confNuvem.has(E.data) && E.confBusca !== E.data && Nuvem.sessao()) setTimeout(() => buscarConfNuvem(E.data, false), 0);
   $('#titulo').textContent = 'PD BLBW Terceirizados';
   $('#subtitulo').textContent = `${E.usuario.nome}${ehAdmin() ? ' (ADMIN)' : ''} · aparelho ${E.aparelho}`;
   const meus = encarregadosDoUsuario(E.data);
-  const lancadas = meus.filter(n => pdDe(E.data, n)?.status === 'salva');
-  const faltam = meus.filter(n => pdDe(E.data, n)?.status !== 'salva');
+  const ok = n => pdDe(E.data, n)?.status === 'salva' || !!soNaNuvem(E.data, n);
+  const lancadas = meus.filter(ok);
+  const faltam = meus.filter(n => !ok(n));
   const pct = meus.length ? Math.round(100 * lancadas.length / meus.length) : 0;
   const f = norm(E.filtroEnc), partes = f ? f.split(' ') : [];
   // busca igual à de funcionários: primeiro nome, parte do nome, nome completo ou matrícula
@@ -481,6 +490,9 @@ function telaInicio() {
     const info = p ? `${p.equipe.length} marcações · ${p.frentes.length} frente(s)` : `pré-lista: ${prelistaDe(n).length} pessoas`;
     const base = i.na_base === false ? '<span class="tag erro">fora da Base ativa</span>'
       : [i.funcao, i.matricula ? 'mat. ' + i.matricula : '', i.frente_atual ? 'na Base: ' + i.frente_atual : ''].filter(Boolean).map(esc).join(' · ');
+    const nv = soNaNuvem(E.data, n);   // 1.0.5: PD que está na nuvem: toque = ver, conferir, imprimir ou ajustar
+    if (nv) return `<li data-nuvem="${esc(chave(E.data, n))}"><div class="nome">${esc(n)}<div class="info">${base ? base + '<br>' : ''}${nv.equipe.length} marcações · ${nv.frentes.length} frente(s)<br>
+      <span class="tag azul">☁ lançada por ${esc(nv.apontador?.nome || '—')} em ${esc(agoraBR(nv.salvo_em))}</span></div></div><span class="selos"><span class="selo ok">✓ lançada${nv.versao > 1 ? ' v' + nv.versao : ''} · ☁</span>${seloDecisaoAdmin(nv)}</span></li>`;
     return `<li data-enc="${esc(n)}"><div class="nome">${esc(n)}<div class="info">${base ? base + '<br>' : ''}${esc(info)}</div></div>${seloPD(p)}</li>`;
   };
   // encarregados da LISTA que não estão admitidos sem demissão na Base: separados (só os que já têm PD no dia ficam em cima)
@@ -502,6 +514,11 @@ function telaInicio() {
         <small>${dataLonga(E.data)} · ${ehAdmin() ? 'todos os encarregados' : 'seus encarregados'}</small></div>
       <div class="barra"><div style="width:${pct}%"></div></div>
     </div>
+    ${ehAdmin() ? `<button class="bt grande" id="btIrConf">🔎 Voltar para a Conferência (ADMIN)</button>
+      <p class="mini">${E.confBusca === E.data ? '☁ Buscando na nuvem as PDs dos apontadores… (pode levar até 1 minuto)'
+        : E.confErro ? `<b>☁ Não leu a nuvem:</b> ${esc(E.confErro)} · <a href="#" id="lnReNuvem">tentar de novo</a>`
+        : `☁ PDs da nuvem lidas: ${[...E.conf.values()].filter(x => x.data === E.data).length} · <a href="#" id="lnReNuvem">ler de novo</a>`}
+        <br>A PD que você lançar também precisa do seu ✅ na Conferência para ir à planilha.</p>` : ''}
     <div class="card">
       <input type="search" id="inBuscaEnc" placeholder="Procurar encarregado..." value="${esc(E.filtroEnc)}">
       <p class="mini">Digite o primeiro nome, o nome completo ou a matrícula. Os nomes são os da aba LISTA da planilha (sem apelido).</p>
@@ -538,6 +555,9 @@ function telaInicio() {
     </div>
     <div class="versao">versão ${VERSAO}</div>`;
   $('#inData').onchange = e => { E.data = e.target.value || hojeISO(); desenhar(); };
+  const bc = $('#btIrConf'); if (bc) bc.onclick = () => { modoAdmin('conf'); desenhar(); };
+  const rn = $('#lnReNuvem'); if (rn) rn.onclick = ev => { ev.preventDefault(); E.confNuvem.delete(E.data); buscarConfNuvem(E.data); };
+  $('#tela').querySelectorAll('.lista-enc li[data-nuvem]').forEach(li => li.onclick = () => { E.confPD = li.dataset.nuvem; E.voltarPara = 'inicio'; ir('confpd'); });
   $('#inBuscaEnc').oninput = e => { E.filtroEnc = e.target.value; const pos = e.target.selectionStart; desenhar(); const i = $('#inBuscaEnc'); i.focus(); i.setSelectionRange(pos, pos); };
   $('#tela').querySelectorAll('.lista-enc li[data-enc]').forEach(li => li.onclick = () => {
     const n = li.dataset.enc;
@@ -603,7 +623,6 @@ function novaPD(enc, data) {
 }
 
 async function abrirPD(enc) {
-  if (ehAdmin()) { aviso('Perfil ADMIN é só de conferência: quem lança é o apontador.', 3500); return; }
   let p = pdDe(E.data, enc);
   if (!p) { p = novaPD(enc, E.data); await salvarRascunho(p); }
   E.pd = clone(p); E.passo = 0; E.buscaPessoa = ''; E.frenteSel = 1; ir('pd');
@@ -1272,7 +1291,9 @@ async function montarExportacao(data, soPendentes = false) {
   const pds = [];
   for (const p of pdsDia) {
     const x = pdParaExportar(p);
-    x.fotos = (await fotosDaPD(p.id)).map(f => ({ sha256: f.sha, frente_n: f.frente_n, legenda: f.legenda, tirada_em: f.tirada_em }));
+    const fl = await fotosDaPD(p.id);
+    x.fotos = fl.length || !p.fotos_nuvem ? fl.map(f => ({ sha256: f.sha, frente_n: f.frente_n, legenda: f.legenda, tirada_em: f.tirada_em })) : p.fotos_nuvem;
+    delete x.fotos_nuvem;
     pds.push(x);
   }
   const u = E.usuario || {};
@@ -1411,10 +1432,10 @@ async function buscarConfNuvem(data, mostrar = true) {
     const j = await Nuvem.chamar('pds', { sessao: Nuvem.sessao(), data, dias: 30 });
     E.confNuvem.add(data); E.confDias = j.dias || {};
     for (const d of j.conferencias || []) E.confDec.set(chave(d.data, d.encarregado), d);
-    E.confBusca = '';
+    E.confBusca = ''; E.confErro = '';
     if (j.arquivos.length) await lerArquivosConferencia(j.arquivos.map(a => ({ name: a.nome, text: async () => a.conteudo })), 'nuvem');
     else { if (mostrar) aviso(`Nenhuma PD de ${br(data)} na nuvem`, 2500); desenhar(); }
-  } catch (e) { E.confBusca = ''; E.confNuvem.add(data); aviso('Não buscou: ' + emPortugues(e, 'tente de novo'), 4000); desenhar(); }
+  } catch (e) { E.confBusca = ''; E.confNuvem.add(data); E.confErro = emPortugues(e, 'tente de novo'); aviso('Não buscou: ' + E.confErro, 4000); desenhar(); }
 }
 
 async function lerArquivosConferencia(files, origem = 'arquivo') {
@@ -1444,7 +1465,7 @@ async function lerArquivosConferencia(files, origem = 'arquivo') {
 
 function telaConferencia() {
   $('#titulo').textContent = 'Conferência (ADMIN)';
-  $('#subtitulo').textContent = `${E.usuario.nome} · só confere, não lança`;
+  $('#subtitulo').textContent = `${E.usuario.nome} · confere e, se precisar, lança`;
   const doDia = [...E.conf.values()].filter(p => p.data === E.data).sort((a, b) => norm(a.encarregado).localeCompare(norm(b.encarregado)));
   const nuv = Nuvem.ligada();
   const datas = [...new Set([...E.conf.values()].map(p => p.data).concat(Object.keys(E.confDias || {})))].sort().reverse().slice(0, 30);
@@ -1465,6 +1486,7 @@ function telaConferencia() {
       <div class="info">${esc(p.numero)} v${esc(p.versao)} · ${p.equipe.length} marcações · ${p.frentes.length} frente(s)<br>
       lançada por ${esc(p.apontador?.nome || '—')} em ${esc(agoraBR(p.salvo_em))}</div></div>${selo}</li>`; };
   $('#tela').innerHTML = `
+    <button class="bt grande prim" id="btIrLancar" style="margin-bottom:10px">✍ Lançar PD (todos os encarregados)</button>
     <div class="card">
       <label class="campo" for="inData">Dia</label>
       <input type="date" id="inData" value="${E.data}">
@@ -1485,7 +1507,8 @@ function telaConferencia() {
       <small>Só as ✅ conferidas vão para a planilha da BLBW (“8 - Gravar na planilha”).</small></div>` : ''}
     ${doDia.length ? (() => { const aps = {}; doDia.forEach(p => { const n = p.apontador?.nome || '—'; aps[n] = (aps[n] || 0) + 1; });
       return `<div class="card"><h3>🖨 Baixar / imprimir as PDs do dia</h3>
-      <button class="bt prim grande" data-dia-print="">Todas as ${doDia.length} PD(s) de ${br(E.data)} num PDF só</button>
+      ${aprovadas ? `<button class="bt prim grande" data-dia-print="__ok">✅ Só as conferidas (${aprovadas}) num PDF só</button>` : ''}
+      <button class="bt grande" style="margin-top:6px" data-dia-print="">Todas as ${doDia.length} PD(s) de ${br(E.data)} num PDF só</button>
       ${Object.keys(aps).length > 1 ? `<div class="mini" style="margin-top:6px">Ou só as de um apontador:</div>
         ${Object.keys(aps).sort().map(n => `<button class="bt" style="margin-top:6px;width:100%" data-dia-print="${esc(n)}">${esc(n)} (${aps[n]})</button>`).join('')}` : ''}
       <p class="mini">Abre todas juntas: toque em IMPRIMIR e escolha a impressora ou “Salvar como PDF”.</p></div>`; })() : ''}
@@ -1493,7 +1516,8 @@ function telaConferencia() {
       <ul class="lista-enc">${doDia.map(linha).join('') || `<li class="muted">Nenhuma PD deste dia ${nuv ? 'na nuvem' : 'nos arquivos abertos'}.</li>`}</ul></div>
     <div class="card"><details ${faltam.length && doDia.length ? 'open' : ''}><summary>Sem PD neste dia (${faltam.length})</summary>
       <p class="mini">Encarregados que tiveram PD nos últimos dias e não aparecem ${nuv ? 'na nuvem' : 'nos arquivos abertos'}.</p>
-      <ul class="lista-enc">${faltam.map(n => `<li><div class="nome">${esc(n)}<div class="info">${esc(infoEnc(n).funcao || '')}</div></div><span class="selo pend">sem PD</span></li>`).join('') || '<li class="muted">Nenhum.</li>'}</ul></details></div>
+      <p class="mini">Toque no nome para lançar a PD você mesmo.</p>
+      <ul class="lista-enc">${faltam.map(n => `<li data-lancar="${esc(n)}"><div class="nome">${esc(n)}<div class="info">${esc(infoEnc(n).funcao || '')}</div></div><span class="selo pend">sem PD</span></li>`).join('') || '<li class="muted">Nenhum.</li>'}</ul></details></div>
     <div class="card"><button class="bt grande" id="btListas">Atualizar listas</button>
       <p class="mini">Listas de ${esc(br(E.listas.gerado_em))} · ${E.listas.pessoas?.length || 0} pessoas · ${E.listas.encarregados?.length || 0} encarregados</p></div>
     <div class="versao">versão ${VERSAO}</div>`;
@@ -1504,15 +1528,18 @@ function telaConferencia() {
   $('#btListas').onclick = atualizarListas;
   $('#tela').querySelectorAll('li[data-conf]').forEach(li => li.onclick = () => { E.confPD = li.dataset.conf; E.voltarPara = 'inicio'; ir('confpd'); });
   $('#tela').querySelectorAll('[data-dia-print]').forEach(b => b.onclick = () => { E.confDiaAp = b.dataset.diaPrint; ir('confdia'); });
+  $('#btIrLancar').onclick = () => { modoAdmin('lancar'); E.filtroEnc = ''; desenhar(); };
+  $('#tela').querySelectorAll('li[data-lancar]').forEach(li => li.onclick = () => { modoAdmin('lancar'); abrirPD(li.dataset.lancar); });
 }
 
 /* 1.0.4: ADMIN baixa/imprime de uma vez todas as PDs do dia que estão na nuvem (ou só as de um apontador) */
 function telaConfDia() {
-  const ap = E.confDiaAp || '';
-  const pds = [...E.conf.values()].filter(p => p.data === E.data && (!ap || (p.apontador?.nome || '—') === ap))
+  const ap = E.confDiaAp || '', soOk = ap === '__ok';
+  const okDe = p => { const d = E.confDec.get(chave(p.data, p.encarregado)); return !!d && mesmaVersao(d, p) && d.decisao === 'APROVADA'; };
+  const pds = [...E.conf.values()].filter(p => p.data === E.data && (soOk ? okDe(p) : (!ap || (p.apontador?.nome || '—') === ap)))
     .sort((a, b) => norm(a.encarregado).localeCompare(norm(b.encarregado)));
   if (!pds.length) { ir('inicio'); return; }
-  $('#titulo').textContent = `PDs de ${br(E.data)}`; $('#subtitulo').textContent = `${pds.length} PD(s)${ap ? ' · ' + ap : ' · todas'}`;
+  $('#titulo').textContent = `PDs de ${br(E.data)}`; $('#subtitulo').textContent = `${pds.length} PD(s)${soOk ? ' · só conferidas' : ap ? ' · ' + ap : ' · todas'}`;
   const ruins = pds.filter(p => !p._confere);
   $('#tela').innerHTML = `<div class="sem-print card"><p><b>Toque em IMPRIMIR</b>: escolha a impressora da obra ou “Salvar como PDF” (sai um arquivo só com as ${pds.length}).</p>
     <p class="mini">Na janela de impressão: papel A4, retrato, margens “Nenhuma”. Ordem: por encarregado.</p>
@@ -1521,7 +1548,7 @@ function telaConfDia() {
     <button class="bt prim grande" id="btPrintDia">IMPRIMIR / SALVAR PDF (${pds.length})</button></div>
     <div id="folhas">${pds.map(p => Impressao.folhasPD(p, { url: urlVerificar(p), listas: E.listas })).join('')}</div>`;
   $('#btPrintDia').onclick = async () => {
-    for (const p of pds) await registrar('imprimir', { ...refPD(p), detalhe: 'lote do dia (ADMIN)' + (ap ? ' – ' + ap : '') });
+    for (const p of pds) await registrar('imprimir', { ...refPD(p), detalhe: 'lote do dia (ADMIN)' + (soOk ? ' – só conferidas' : ap ? ' – ' + ap : '') });
     window.print();
   };
 }
@@ -1539,10 +1566,31 @@ function telaConfPD() {
         ${p.apontador?.email ? '(' + esc(p.apontador.email) + ')' : ''} em ${esc(agoraBR(p.salvo_em))}</p>
       ${painelDecisao(p, al)}
       <button class="bt grande" id="btPrintConf" style="margin-top:8px">Imprimir / salvar PDF desta PD</button>
-      <p class="mini">O app não altera a PD: para corrigir, devolva com o motivo; o apontador corrige no celular dele e salva de novo.</p></div>
+      <p class="mini">Para corrigir: devolva com o motivo (o apontador corrige no celular dele) <b>ou</b> ajuste você mesmo.</p>
+      <button class="bt grande" id="btAjustar" style="margin-top:8px">✏ Ajustar esta PD (salva como versão ${(p.versao || 0) + 1}, lançada por você)</button></div>
     <div id="folhas">${Impressao.folhasPD(p, { url: urlVerificar(p), listas: E.listas })}</div>`;
   $('#btPrintConf').onclick = async () => { await registrar('imprimir', { ...refPD(p), detalhe: 'cópia de conferência (ADMIN)' }); window.print(); };
   ligarDecisao(p);
+  $('#btAjustar').onclick = () => ajustarDaNuvem(p);
+}
+
+/* 1.0.5: ADMIN ajusta uma PD que veio da nuvem: cópia local, mesma numeração; ao salvar vira a versão seguinte (e precisa de novo ✅) */
+async function ajustarDaNuvem(c) {
+  const local = pdDe(c.data, c.encarregado);
+  if (local && local.status !== 'salva' && !confirm('Já existe um rascunho desta PD neste aparelho. Trocar pelo que está na nuvem?')) { modoAdmin('lancar'); E.data = c.data; return abrirPD(c.encarregado); }
+  const x = clone(c);
+  delete x._arquivo; delete x._aparelho; delete x._confere;
+  x.fotos_nuvem = x.fotos || [];   // as fotos continuam nos arquivos FOTOS_ da nuvem
+  x.fotos = [];
+  Object.assign(x, { id: chave(c.data, c.encarregado), status: 'rascunho', aparelho: E.aparelho, prelista_aplicada: true,
+    frentes_iniciadas: x.frentes.map(f => f.n), impressoes: x.impressoes || [], historico: x.historico || [], desmarcados: x.desmarcados || [] });
+  x.frentes.forEach(f => { f.atividade_anterior = ''; });
+  await salvarRascunho(x);
+  E.pds = E.pds.filter(q => q.id !== x.id).concat([x]);
+  await registrar('ajustar_nuvem', { ...refPD(x), detalhe: 'cópia da v' + c.versao + ' de ' + (c.apontador?.nome || '') });
+  modoAdmin('lancar'); E.data = c.data;
+  E.pd = clone(x); E.passo = 0; E.buscaPessoa = ''; E.frenteSel = 1; ir('pd');
+  aviso(`Ajustando a versão ${c.versao}. Ao salvar vira a versão ${c.versao + 1}.`, 4000);
 }
 
 /* ------------------------------------------------------------------ BLBW: OK / DEVOLVER (ADMIN) */

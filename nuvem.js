@@ -43,7 +43,7 @@ const Nuvem = {
 
   /* envia o que estiver pendente: PDs salvas e ainda não enviadas (por dia) e depois as fotos, uma por vez */
   async enviarPendentes(mostrar = false) {
-    if (!Nuvem.ligada() || !Nuvem.sessao() || Nuvem.enviando || ehAdmin()) return;
+    if (!Nuvem.ligada() || !Nuvem.sessao() || Nuvem.enviando) return;   // 1.0.5: o ADMIN também lança e envia
     if (navigator.onLine === false) { if (mostrar) aviso('Sem internet: as PDs ficam guardadas e sobem quando a internet voltar.', 4000); return; }
     Nuvem.enviando = true; Nuvem.desenharEstado();
     let nPD = 0, nFoto = 0;
@@ -82,7 +82,7 @@ const Nuvem = {
 
   /* faixa de situação na tela inicial do apontador */
   html() {
-    if (!Nuvem.ligada() || !E.usuario || ehAdmin()) return '';
+    if (!Nuvem.ligada() || !E.usuario) return '';
     const n = Nuvem.pendentes();
     let cls = 'OK', txt = '☁ Nuvem: tudo enviado.';
     if (Nuvem.enviando) { cls = 'ATENCAO'; txt = '☁ Enviando para a nuvem…'; }
